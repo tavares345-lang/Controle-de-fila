@@ -1,0 +1,6 @@
+{
+  "name": "Controle de Fila — COOTRAMO",
+  "description": "Quadro de fila compartilhado e ao vivo para os motoristas da COOTRAMO.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
