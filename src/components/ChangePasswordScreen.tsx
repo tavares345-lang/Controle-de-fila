@@ -1,14 +1,15 @@
 import { useState, type FormEvent } from 'react';
+import type { User as FirebaseUser } from 'firebase/auth';
 import { KeyRound } from 'lucide-react';
-import { ApiError, changeAdminPassword } from '../lib/api.ts';
+import { changeAdminPasswordWithFirestore, QueueRuleError } from '../lib/firestoreQueue.ts';
 import type { AuthUser } from '../types.ts';
 
 interface ChangePasswordScreenProps {
-  token: string;
+  firebaseUser: FirebaseUser;
   onPasswordChanged: (user: AuthUser) => void;
 }
 
-export function ChangePasswordScreen({ token, onPasswordChanged }: ChangePasswordScreenProps) {
+export function ChangePasswordScreen({ firebaseUser, onPasswordChanged }: ChangePasswordScreenProps) {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -33,10 +34,10 @@ export function ChangePasswordScreen({ token, onPasswordChanged }: ChangePasswor
 
     setLoading(true);
     try {
-      const res = await changeAdminPassword(token, newPassword);
-      onPasswordChanged(res.user);
+      const updatedUser = await changeAdminPasswordWithFirestore(firebaseUser, newPassword);
+      onPasswordChanged(updatedUser);
     } catch (err) {
-      if (err instanceof ApiError) {
+      if (err instanceof QueueRuleError) {
         setError(err.message);
       } else {
         setError('Não foi possível salvar a nova senha.');

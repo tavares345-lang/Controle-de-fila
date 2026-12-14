@@ -1,0 +1,323 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUnitDocId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 10 && id.matches('^[0-9]{1,4}$');
+    }
+
+    function isValidSha256Hex(val) {
+      return val is string && val.size() == 64 && val.matches('^[a-f0-9]{64}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isBootstrapAdminEmail() {
+      return isVerifiedUser() && request.auth.token.email == 'tavares345@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        isBootstrapAdminEmail() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function hasDriverSession() {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/driverSessions/$(request.auth.uid));
+    }
+
+    function isDriverForUnit(unitId) {
+      return hasDriverSession() &&
+        get(/databases/$(database)/documents/driverSessions/$(request.auth.uid)).data.unitId == unitId;
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidUnit(data) {
+      return data.keys().hasAll(['number', 'code', 'name', 'updatedAt']) &&
+        data.keys().hasOnly(['number', 'code', 'name', 'lastEncaixeAt', 'ownerUid', 'updatedAt']) &&
+        data.number is int && data.number >= 1 && data.number <= 9999 &&
+        data.code is string && data.code.size() >= 2 && data.code.size() <= 10 && data.code.matches('^[0-9]{2,4}$') &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        isValidOptionalString(data, 'lastEncaixeAt', 40) &&
+        isValidOptionalString(data, 'ownerUid', 128) &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidUnitSecret(data) {
+      return data.keys().hasAll(['unitId', 'number', 'pin', 'pinHash', 'updatedAt']) &&
+        data.keys().hasOnly(['unitId', 'number', 'pin', 'pinHash', 'ownerUid', 'updatedAt']) &&
+        isValidUnitDocId(data.unitId) &&
+        data.number is int && data.number >= 1 && data.number <= 9999 &&
+        data.pin is string && data.pin.size() == 4 && data.pin.matches('^[0-9]{4}$') &&
+        isValidSha256Hex(data.pinHash) &&
+        isValidOptionalString(data, 'ownerUid', 128) &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidPinChallenge(data) {
+      return data.keys().hasAll(['unitId', 'number', 'ownerUid', 'createdAt']) &&
+        data.keys().hasOnly(['unitId', 'number', 'ownerUid', 'createdAt']) &&
+        isValidUnitDocId(data.unitId) &&
+        data.number is int && data.number >= 1 && data.number <= 9999 &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.createdAt == request.time;
+    }
+
+    function isValidDriverSession(data) {
+      return data.keys().hasAll(['uid', 'unitId', 'pinHash', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'unitId', 'pinHash', 'updatedAt']) &&
+        data.uid == request.auth.uid &&
+        isValidUnitDocId(data.unitId) &&
+        isValidSha256Hex(data.pinHash) &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidAdminDoc(data) {
+      return data.keys().hasAll(['uid', 'passcodeHash', 'grantedAt']) &&
+        data.keys().hasOnly(['uid', 'passcodeHash', 'grantedAt']) &&
+        data.uid == request.auth.uid &&
+        isValidSha256Hex(data.passcodeHash) &&
+        data.grantedAt == request.time;
+    }
+
+    function isValidAdminPasscode(data) {
+      return data.keys().hasAll(['updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['updatedBy', 'updatedAt']) &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidAdminSecret(data) {
+      return data.keys().hasAll(['passcodeHash', 'updatedAt']) &&
+        data.keys().hasOnly(['passcodeHash', 'updatedAt']) &&
+        isValidSha256Hex(data.passcodeHash) &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidAppConfig(data) {
+      return data.keys().hasAll(['updatedAt']) &&
+        data.keys().hasOnly(['manualMode', 'manualModeDate', 'madrugadaOpenedDate', 'lastActiveMode', 'seededUnits', 'mustChangePassword', 'updatedAt']) &&
+        (!('manualMode' in data) || data.manualMode == null || data.manualMode in ['dia_util', 'indiana', '']) &&
+        isValidOptionalString(data, 'manualModeDate', 20) &&
+        isValidOptionalString(data, 'madrugadaOpenedDate', 20) &&
+        (!('lastActiveMode' in data) || data.lastActiveMode == null || data.lastActiveMode in ['dia_util', 'indiana', '']) &&
+        (!('seededUnits' in data) || data.seededUnits is bool) &&
+        (!('mustChangePassword' in data) || data.mustChangePassword is bool) &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidQueueEntry(data) {
+      return data.keys().hasAll(['unitId', 'unitNumber', 'unitCode', 'unitName', 'status', 'requestedAt', 'isExtraManual', 'updatedAt']) &&
+        data.keys().hasOnly(['unitId', 'unitNumber', 'unitCode', 'unitName', 'status', 'position', 'requestedAt', 'encaixadoAt', 'lastEncaixeAt', 'platformAt', 'platformReason', 'isExtraManual', 'updatedAt']) &&
+        isValidUnitDocId(data.unitId) &&
+        data.unitNumber is int && data.unitNumber >= 1 && data.unitNumber <= 9999 &&
+        data.unitCode is string && data.unitCode.size() >= 2 && data.unitCode.size() <= 10 && data.unitCode.matches('^[0-9]{2,4}$') &&
+        data.unitName is string && data.unitName.size() >= 1 && data.unitName.size() <= 60 &&
+        data.status in ['encaixado', 'espera', 'plataforma'] &&
+        (!('position' in data) || data.position == null || (data.position is int && data.position >= 1 && data.position <= 500)) &&
+        data.requestedAt is string && data.requestedAt.size() >= 1 && data.requestedAt.size() <= 40 &&
+        isValidOptionalString(data, 'encaixadoAt', 40) &&
+        isValidOptionalString(data, 'lastEncaixeAt', 40) &&
+        isValidOptionalString(data, 'platformAt', 40) &&
+        (!('platformReason' in data) || data.platformReason == null || data.platformReason in ['normal', 'adiantou', 'abertura_4h', '']) &&
+        data.isExtraManual is bool &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidHistoryLog(data) {
+      return data.keys().hasAll(['action', 'details', 'actor', 'createdAt', 'serverTimestamp']) &&
+        data.keys().hasOnly(['action', 'details', 'actor', 'unitId', 'createdAt', 'serverTimestamp']) &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+        data.details is string && data.details.size() >= 1 && data.details.size() <= 300 &&
+        data.actor is string && data.actor.size() >= 1 && data.actor.size() <= 100 &&
+        isValidOptionalString(data, 'unitId', 10) &&
+        data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 40 &&
+        data.serverTimestamp == request.time;
+    }
+
+    match /test/connection {
+      allow get: if true;
+    }
+
+    match /units/{unitId} {
+      allow get: if isValidUnitDocId(unitId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && request.query.limit is int && request.query.limit <= 500;
+      allow create: if isValidUnitDocId(unitId) && isVerifiedUser() && isValidUnit(incoming()) && (
+        isAdmin() ||
+        (!exists(/databases/$(database)/documents/units/$(unitId)) && incoming().ownerUid == request.auth.uid)
+      );
+      allow update: if isValidUnitDocId(unitId) && isVerifiedUser() && isValidUnit(incoming()) && (
+        isAdmin() ||
+        (
+          hasDriverSession() &&
+          incoming().number == existing().number &&
+          incoming().code == existing().code &&
+          incoming().name == existing().name &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['lastEncaixeAt', 'updatedAt'])
+        )
+      );
+      allow delete: if isValidUnitDocId(unitId) && isAdmin();
+    }
+
+    match /unitSecrets/{unitId} {
+      allow get: if isValidUnitDocId(unitId) && isAdmin();
+      allow list: if isAdmin() && request.query.limit is int && request.query.limit <= 500;
+      allow create: if isValidUnitDocId(unitId) && isVerifiedUser() && isValidUnitSecret(incoming()) && (
+        isAdmin() ||
+        (!exists(/databases/$(database)/documents/units/$(unitId)) && incoming().ownerUid == request.auth.uid)
+      );
+      allow update, delete: if isValidUnitDocId(unitId) && isAdmin();
+    }
+
+    match /pinChallenges/{pinHash} {
+      allow get: if isValidSha256Hex(pinHash) && isAdmin();
+      allow list: if false;
+      allow create: if isValidSha256Hex(pinHash) && isVerifiedUser() && isValidPinChallenge(incoming()) && (
+        isAdmin() ||
+        (!exists(/databases/$(database)/documents/units/$(incoming().unitId)) && incoming().ownerUid == request.auth.uid)
+      );
+      allow update, delete: if isValidSha256Hex(pinHash) && isAdmin();
+    }
+
+    match /driverSessions/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if false;
+      allow create, update: if isValidId(uid) && isOwner(uid) && isValidDriverSession(incoming()) &&
+        exists(/databases/$(database)/documents/pinChallenges/$(incoming().pinHash)) &&
+        get(/databases/$(database)/documents/pinChallenges/$(incoming().pinHash)).data.unitId == incoming().unitId;
+      allow delete: if isValidId(uid) && (isOwner(uid) || isAdmin());
+    }
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if false;
+      allow create, update: if isValidId(uid) && isOwner(uid) && isValidAdminDoc(incoming()) && (
+        isBootstrapAdminEmail() ||
+        exists(/databases/$(database)/documents/adminPasscodes/$(incoming().passcodeHash))
+      );
+      allow delete: if isValidId(uid) && (isOwner(uid) || isBootstrapAdminEmail());
+    }
+
+    match /adminPasscodes/{passcodeHash} {
+      allow read: if false;
+      allow create, update: if isValidSha256Hex(passcodeHash) && isAdmin() && isValidAdminPasscode(incoming());
+      allow delete: if isValidSha256Hex(passcodeHash) && isAdmin();
+    }
+
+    match /adminSecrets/{docId} {
+      allow get: if isValidId(docId) && isAdmin();
+      allow list: if false;
+      allow create, update: if isValidId(docId) && isAdmin() && isValidAdminSecret(incoming());
+      allow delete: if false;
+    }
+
+    match /appConfig/{configId} {
+      allow get: if isValidId(configId) && isVerifiedUser();
+      allow list: if false;
+      allow create: if isValidId(configId) && isAdmin() && isValidAppConfig(incoming());
+      allow update: if isValidId(configId) && isVerifiedUser() && isValidAppConfig(incoming()) && (
+        isAdmin() ||
+        (
+          configId == 'queueSettings' &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['madrugadaOpenedDate', 'lastActiveMode', 'updatedAt'])
+        )
+      );
+      allow delete: if false;
+    }
+
+    match /queueEntries/{entryId} {
+      allow get: if isValidId(entryId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && request.query.limit is int && request.query.limit <= 500;
+      allow create: if isValidId(entryId) && isVerifiedUser() && isValidQueueEntry(incoming()) && (
+        isAdmin() ||
+        isDriverForUnit(incoming().unitId)
+      );
+      allow update: if isValidId(entryId) && isVerifiedUser() && isValidQueueEntry(incoming()) && (
+        isAdmin() ||
+        (
+          isDriverForUnit(existing().unitId) &&
+          incoming().unitId == existing().unitId
+        ) ||
+        (
+          hasDriverSession() &&
+          incoming().unitId == existing().unitId &&
+          incoming().unitNumber == existing().unitNumber &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'position', 'encaixadoAt', 'lastEncaixeAt', 'platformAt', 'platformReason', 'isExtraManual', 'updatedAt'])
+        )
+      );
+      allow delete: if isValidId(entryId) && (
+        isAdmin() ||
+        isDriverForUnit(existing().unitId)
+      );
+    }
+
+    match /historyLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin() && request.query.limit is int && request.query.limit <= 500;
+      allow create: if isValidId(logId) && isVerifiedUser() && isValidHistoryLog(incoming()) && (
+        isAdmin() ||
+        (incoming().unitId is string && isDriverForUnit(incoming().unitId))
+      );
+      allow update, delete: if false;
+    }
+
+    function isValidTripLog(data) {
+      return data.keys().hasAll(['unitId', 'unitNumber', 'unitCode', 'unitName', 'dateStr', 'requestedAt', 'platformAt', 'platformReason', 'waitToEncaixeMinutes', 'waitTotalMinutes', 'serverTimestamp']) &&
+        data.keys().hasOnly(['unitId', 'unitNumber', 'unitCode', 'unitName', 'dateStr', 'requestedAt', 'encaixadoAt', 'platformAt', 'platformReason', 'waitToEncaixeMinutes', 'waitTotalMinutes', 'actorUnitId', 'serverTimestamp']) &&
+        isValidUnitDocId(data.unitId) &&
+        data.unitNumber is int && data.unitNumber >= 1 && data.unitNumber <= 9999 &&
+        data.unitCode is string && data.unitCode.size() >= 2 && data.unitCode.size() <= 10 && data.unitCode.matches('^[0-9]{2,4}$') &&
+        data.unitName is string && data.unitName.size() >= 1 && data.unitName.size() <= 60 &&
+        data.dateStr is string && data.dateStr.size() == 10 && data.dateStr.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.requestedAt is string && data.requestedAt.size() >= 1 && data.requestedAt.size() <= 40 &&
+        isValidOptionalString(data, 'encaixadoAt', 40) &&
+        data.platformAt is string && data.platformAt.size() >= 1 && data.platformAt.size() <= 40 &&
+        data.platformReason in ['normal', 'adiantou', 'abertura_4h'] &&
+        data.waitToEncaixeMinutes is int && data.waitToEncaixeMinutes >= 0 && data.waitToEncaixeMinutes <= 100000 &&
+        data.waitTotalMinutes is int && data.waitTotalMinutes >= 0 && data.waitTotalMinutes <= 100000 &&
+        isValidOptionalString(data, 'actorUnitId', 10) &&
+        data.serverTimestamp == request.time;
+    }
+
+    match /tripLogs/{tripId} {
+      allow get: if isValidId(tripId) && isAdmin();
+      allow list: if isAdmin() && request.query.limit is int && request.query.limit <= 500;
+      allow create: if isValidId(tripId) && isVerifiedUser() && isValidTripLog(incoming()) && (
+        isAdmin() ||
+        (incoming().actorUnitId is string && isDriverForUnit(incoming().actorUnitId))
+      );
+      allow update, delete: if false;
+    }
+  }
+}

@@ -1,0 +1,437 @@
+{
+  "entities": {
+    "Unit": {
+      "title": "Unit",
+      "description": "Unidade cadastrada na COOTRAMO sem dados sensíveis de PIN.",
+      "type": "object",
+      "properties": {
+        "number": {
+          "type": "integer",
+          "description": "Número inteiro da unidade (1 a 9999)."
+        },
+        "code": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 10,
+          "pattern": "^[0-9]{2,4}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "lastEncaixeAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["number", "code", "name", "updatedAt"]
+    },
+    "UnitSecret": {
+      "title": "UnitSecret",
+      "description": "Cofre administrativo isolado com o PIN de 4 dígitos da unidade.",
+      "type": "object",
+      "properties": {
+        "unitId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10,
+          "pattern": "^[0-9]{1,4}$"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "pin": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 4,
+          "pattern": "^[0-9]{4}$"
+        },
+        "pinHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["unitId", "number", "pin", "pinHash", "updatedAt"]
+    },
+    "PinChallenge": {
+      "title": "PinChallenge",
+      "description": "Hash de verificação do PIN da unidade para validação nas regras do Firestore.",
+      "type": "object",
+      "properties": {
+        "unitId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10,
+          "pattern": "^[0-9]{1,4}$"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["unitId", "number", "ownerUid", "createdAt"]
+    },
+    "DriverSession": {
+      "title": "DriverSession",
+      "description": "Vínculo autenticado da sessão do motorista com a sua unidade após validar o PIN.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "unitId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10,
+          "pattern": "^[0-9]{1,4}$"
+        },
+        "pinHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "unitId", "pinHash", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Registro de sessão administrativa autenticada.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "passcodeHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "passcodeHash", "grantedAt"]
+    },
+    "AdminPasscode": {
+      "title": "AdminPasscode",
+      "description": "Documento marcador do hash da senha administrativa vigente.",
+      "type": "object",
+      "properties": {
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["updatedBy", "updatedAt"]
+    },
+    "AdminSecret": {
+      "title": "AdminSecret",
+      "description": "Hash verificador da senha administrativa acessível apenas a administradores.",
+      "type": "object",
+      "properties": {
+        "passcodeHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["passcodeHash", "updatedAt"]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Configurações compartilhadas da fila (modo manual/automático, abertura 04h, estado da senha inicial).",
+      "type": "object",
+      "properties": {
+        "manualMode": {
+          "type": "string",
+          "enum": ["dia_util", "indiana", ""]
+        },
+        "manualModeDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "madrugadaOpenedDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "lastActiveMode": {
+          "type": "string",
+          "enum": ["dia_util", "indiana", ""]
+        },
+        "seededUnits": {
+          "type": "boolean"
+        },
+        "mustChangePassword": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["updatedAt"]
+    },
+    "QueueEntry": {
+      "title": "QueueEntry",
+      "description": "Movimentação ativa ou concluída de uma unidade na fila (encaixado, espera ou plataforma).",
+      "type": "object",
+      "properties": {
+        "unitId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10,
+          "pattern": "^[0-9]{1,4}$"
+        },
+        "unitNumber": {
+          "type": "integer"
+        },
+        "unitCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 10,
+          "pattern": "^[0-9]{2,4}$"
+        },
+        "unitName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "status": {
+          "type": "string",
+          "enum": ["encaixado", "espera", "plataforma"]
+        },
+        "position": {
+          "type": "integer"
+        },
+        "requestedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "encaixadoAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "lastEncaixeAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "platformAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "platformReason": {
+          "type": "string",
+          "enum": ["normal", "adiantou", "abertura_4h", ""]
+        },
+        "isExtraManual": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["unitId", "unitNumber", "unitCode", "unitName", "status", "requestedAt", "isExtraManual", "updatedAt"]
+    },
+    "HistoryLog": {
+      "title": "HistoryLog",
+      "description": "Registro histórico imutável de movimentações da fila e ações administrativas.",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "details": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "actor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "unitId": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "createdAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "serverTimestamp": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["action", "details", "actor", "createdAt", "serverTimestamp"]
+    },
+    "TripLog": {
+      "title": "TripLog",
+      "description": "Registro imutável de viagem concluída com entrada na plataforma e tempos de espera.",
+      "type": "object",
+      "properties": {
+        "unitId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10,
+          "pattern": "^[0-9]{1,4}$"
+        },
+        "unitNumber": {
+          "type": "integer"
+        },
+        "unitCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 10,
+          "pattern": "^[0-9]{2,4}$"
+        },
+        "unitName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "dateStr": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "requestedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "encaixadoAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "platformAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "platformReason": {
+          "type": "string",
+          "enum": ["normal", "adiantou", "abertura_4h"]
+        },
+        "waitToEncaixeMinutes": {
+          "type": "integer"
+        },
+        "waitTotalMinutes": {
+          "type": "integer"
+        },
+        "actorUnitId": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "serverTimestamp": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "unitId",
+        "unitNumber",
+        "unitCode",
+        "unitName",
+        "dateStr",
+        "requestedAt",
+        "platformAt",
+        "platformReason",
+        "waitToEncaixeMinutes",
+        "waitTotalMinutes",
+        "serverTimestamp"
+      ]
+    }
+  },
+  "firestore": {
+    "/units/{unitId}": {
+      "schema": { "$ref": "#/entities/Unit" },
+      "description": "Cadastro público (para usuários autenticados) das unidades e último encaixe."
+    },
+    "/unitSecrets/{unitId}": {
+      "schema": { "$ref": "#/entities/UnitSecret" },
+      "description": "PINs das unidades visíveis somente ao administrador."
+    },
+    "/pinChallenges/{pinHash}": {
+      "schema": { "$ref": "#/entities/PinChallenge" },
+      "description": "Hashes de verificação do PIN da unidade."
+    },
+    "/driverSessions/{uid}": {
+      "schema": { "$ref": "#/entities/DriverSession" },
+      "description": "Sessão ativa do motorista vinculada à unidade validada por PIN."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Administradores autenticados."
+    },
+    "/adminPasscodes/{passcodeHash}": {
+      "schema": { "$ref": "#/entities/AdminPasscode" },
+      "description": "Marcador de hash da senha administrativa vigente."
+    },
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Configuração compartilhada do quadro e estado inicial da senha admin."
+    },
+    "/queueEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/QueueEntry" },
+      "description": "Entradas ativas e plataforma da fila compartilhada."
+    },
+    "/historyLogs/{logId}": {
+      "schema": { "$ref": "#/entities/HistoryLog" },
+      "description": "Histórico cronológico de movimentações."
+    },
+    "/tripLogs/{tripId}": {
+      "schema": { "$ref": "#/entities/TripLog" },
+      "description": "Registros imutáveis de viagens concluídas e tempos de espera para estatísticas administrativas."
+    }
+  }
+}

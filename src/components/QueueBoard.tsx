@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import type { User as FirebaseUser } from 'firebase/auth';
 import {
   ArrowRightLeft,
   Bell,
@@ -17,16 +18,15 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
-  adiantarVez,
-  adminCreateUnit,
-  adminManualEncaixe,
-  adminSetMode,
-  ApiError,
-  desistirQueue,
-  enterPlatform,
-  fetchBoard,
-  joinQueue,
-} from '../lib/api.ts';
+  adminCreateUnitFirestore,
+  adminManualEncaixeFirestore,
+  adminSetModeFirestore,
+  driverAdiantarVezFirestore,
+  driverDesistirFirestore,
+  driverEnterPlatformFirestore,
+  driverJoinQueueFirestore,
+  QueueRuleError,
+} from '../lib/firestoreQueue.ts';
 import { buildWhatsAppText, formatDateTimeBr, formatTimeBr } from '../lib/format.ts';
 import {
   isSoundEnabled,
@@ -39,10 +39,9 @@ import type { AuthUser, BoardState } from '../types.ts';
 import { SectionHeader } from './SectionHeader.tsx';
 
 interface QueueBoardProps {
-  token: string;
+  firebaseUser: FirebaseUser;
   user: AuthUser;
   board: BoardState;
-  onBoardUpdate: (next: BoardState) => void;
 }
 
 interface VisualAlert {
@@ -52,7 +51,7 @@ interface VisualAlert {
   message: string;
 }
 
-export function QueueBoard({ token, user, board, onBoardUpdate }: QueueBoardProps) {
+export function QueueBoard({ firebaseUser, user, board }: QueueBoardProps) {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -90,7 +89,7 @@ export function QueueBoard({ token, user, board, onBoardUpdate }: QueueBoardProp
     };
   }, []);
 
-  // Detect status changes and "your turn" events across polling & user actions
+  // Detect status changes and "your turn" events across real-time updates
   useEffect(() => {
     const prev = prevBoardRef.current;
     prevBoardRef.current = board;
@@ -204,15 +203,14 @@ export function QueueBoard({ token, user, board, onBoardUpdate }: QueueBoardProp
     }
   };
 
-  const runAction = async (key: string, fn: () => Promise<BoardState>) => {
+  const runAction = async (key: string, fn: () => Promise<void>) => {
     unlockAudio();
     setBusyAction(key);
     setActionError(null);
     try {
-      const updated = await fn();
-      onBoardUpdate(updated);
+      await fn();
     } catch (err) {
-      if (err instanceof ApiError) {
+      if (err instanceof QueueRuleError) {
         setActionError(err.message);
       } else {
         setActionError('Não foi possível concluir a ação. Tente novamente.');
@@ -260,16 +258,14 @@ export function QueueBoard({ token, user, board, onBoardUpdate }: QueueBoardProp
 
     setBusyAction('add-unit');
     try {
-      await adminCreateUnit(token, num, newUnitName.trim(), newUnitPin.trim());
-      const updatedBoard = await fetchBoard(token);
-      onBoardUpdate(updatedBoard);
+      await adminCreateUnitFirestore(firebaseUser, num, newUnitName.trim(), newUnitPin.trim());
       setNewUnitNum('');
       setNewUnitName('');
       setNewUnitPin('');
       setShowAddUnit(false);
       showAlert('change', 'Unidade cadastrada', `Unidade ${String(num).padStart(2, '0')} adicionada ao cadastro.`);
     } catch (err) {
-      setAddUnitFeedback(err instanceof ApiError ? err.message : 'Erro ao cadastrar unidade.');
+      setAddUnitFeedback(err instanceof QueueRuleError ? err.message : 'Erro ao cadastrar unidade.');
     } finally {
       setBusyAction(null);
     }
@@ -293,6 +289,7 @@ export function QueueBoard({ token, user, board, onBoardUpdate }: QueueBoardProp
     user.role === 'driver' &&
     board.myUnitStatus?.status === 'encaixado' &&
     board.myUnitStatus?.position === 1;
+  const myUnitId = user.unitId ?? '';
 
   return (
     <main className="mx-auto w-full max-w-7xl px-3 py-4 sm:px-6 sm:py-6 space-y-5 sm:space-y-7">
@@ -367,7 +364,7 @@ export function QueueBoard({ token, user, board, onBoardUpdate }: QueueBoardProp
                 <button
                   type="button"
                   disabled={busyAction !== null}
-                  onClick={() => runAction('mode-dia_util', () => adminSetMode(token, 'dia_util'))}
+                  onClick={() => runAction('mode-dia_util', () => adminSetModeFirestore('dia_util'))}
                   className={`min-h-[38px] px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                     board.mode === 'dia_util'
                       ? 'bg-white text-blue-800 shadow-sm'
@@ -379,7 +376,7 @@ export function QueueBoard({ token, user, board, onBoardUpdate }: QueueBoardProp
                 <button
                   type="button"
                   disabled={busyAction !== null}
-                  onClick={() => runAction('mode-indiana', () => adminSetMode(token, 'indiana'))}
+                  onClick={() => runAction('mode-indiana', () => adminSetModeFirestore('indiana'))}
                   className={`min-h-[38px] px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                     board.mode === 'indiana'
                       ? 'bg-white text-blue-800 shadow-sm'
@@ -392,7 +389,7 @@ export function QueueBoard({ token, user, board, onBoardUpdate }: QueueBoardProp
                   <button
                     type="button"
                     disabled={busyAction !== null}
-                    onClick={() => runAction('mode-auto', () => adminSetMode(token, 'auto'))}
+                    onClick={() => runAction('mode-auto', () => adminSetModeFirestore('auto'))}
                     className="min-h-[38px] px-2.5 py-1.5 text-xs font-semibold rounded-lg text-amber-800 hover:bg-amber-100/70 transition-colors whitespace-nowrap cursor-pointer"
                   >
                     Voltar p/ Automático
@@ -503,7 +500,7 @@ export function QueueBoard({ token, user, board, onBoardUpdate }: QueueBoardProp
                 <button
                   type="button"
                   disabled={busyAction !== null}
-                  onClick={() => runAction('join', () => joinQueue(token))}
+                  onClick={() => runAction('join', () => driverJoinQueueFirestore(myUnitId))}
                   className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 text-sm font-semibold rounded-xl bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <Hand className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -515,7 +512,7 @@ export function QueueBoard({ token, user, board, onBoardUpdate }: QueueBoardProp
                 <button
                   type="button"
                   disabled={busyAction !== null}
-                  onClick={() => runAction('enter-platform', () => enterPlatform(token))}
+                  onClick={() => runAction('enter-platform', () => driverEnterPlatformFirestore(myUnitId))}
                   className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 text-sm font-semibold rounded-xl bg-emerald-700 text-white hover:bg-emerald-800 disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -527,7 +524,7 @@ export function QueueBoard({ token, user, board, onBoardUpdate }: QueueBoardProp
                 <button
                   type="button"
                   disabled={busyAction !== null}
-                  onClick={() => runAction('adiantar', () => adiantarVez(token))}
+                  onClick={() => runAction('adiantar', () => driverAdiantarVezFirestore(myUnitId))}
                   className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 py-2 text-sm font-semibold rounded-xl border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <ArrowRightLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -539,7 +536,7 @@ export function QueueBoard({ token, user, board, onBoardUpdate }: QueueBoardProp
                 <button
                   type="button"
                   disabled={busyAction !== null}
-                  onClick={() => runAction('desistir', () => desistirQueue(token))}
+                  onClick={() => runAction('desistir', () => driverDesistirFirestore(myUnitId))}
                   className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 py-2 text-sm font-semibold rounded-xl border border-red-300 bg-white text-red-700 hover:bg-red-50 disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <XCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -627,7 +624,7 @@ export function QueueBoard({ token, user, board, onBoardUpdate }: QueueBoardProp
                         <button
                           type="button"
                           disabled={busyAction !== null}
-                          onClick={() => runAction('enter-platform', () => enterPlatform(token))}
+                          onClick={() => runAction('enter-platform', () => driverEnterPlatformFirestore(myUnitId))}
                           className="flex-1 min-h-[36px] px-2 py-1 text-[11px] sm:text-xs font-semibold rounded-lg bg-emerald-700 text-white hover:bg-emerald-800 whitespace-nowrap cursor-pointer"
                         >
                           Entrei na plataforma
@@ -636,7 +633,7 @@ export function QueueBoard({ token, user, board, onBoardUpdate }: QueueBoardProp
                       <button
                         type="button"
                         disabled={busyAction !== null}
-                        onClick={() => runAction('adiantar', () => adiantarVez(token))}
+                        onClick={() => runAction('adiantar', () => driverAdiantarVezFirestore(myUnitId))}
                         className="flex-1 min-h-[36px] px-2 py-1 text-[11px] sm:text-xs font-semibold rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
                       >
                         Adiantou a vez
@@ -693,7 +690,7 @@ export function QueueBoard({ token, user, board, onBoardUpdate }: QueueBoardProp
                         <button
                           type="button"
                           disabled={busyAction !== null}
-                          onClick={() => runAction('enter-platform', () => enterPlatform(token))}
+                          onClick={() => runAction('enter-platform', () => driverEnterPlatformFirestore(myUnitId))}
                           className="w-full min-h-[36px] px-2 py-1 text-[11px] sm:text-xs font-semibold rounded-lg bg-emerald-700 text-white hover:bg-emerald-800 whitespace-nowrap cursor-pointer"
                         >
                           Entrei na plataforma
@@ -703,7 +700,7 @@ export function QueueBoard({ token, user, board, onBoardUpdate }: QueueBoardProp
                         <button
                           type="button"
                           disabled={busyAction !== null}
-                          onClick={() => runAction('adiantar', () => adiantarVez(token))}
+                          onClick={() => runAction('adiantar', () => driverAdiantarVezFirestore(myUnitId))}
                           className="flex-1 min-h-[36px] px-2 py-1 text-[11px] sm:text-xs font-semibold rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
                         >
                           Adiantou
@@ -712,7 +709,7 @@ export function QueueBoard({ token, user, board, onBoardUpdate }: QueueBoardProp
                       <button
                         type="button"
                         disabled={busyAction !== null}
-                        onClick={() => runAction('desistir', () => desistirQueue(token))}
+                        onClick={() => runAction('desistir', () => driverDesistirFirestore(myUnitId))}
                         className="flex-1 min-h-[36px] px-2 py-1 text-[11px] sm:text-xs font-semibold rounded-lg border border-red-300 bg-white text-red-700 hover:bg-red-50 whitespace-nowrap cursor-pointer"
                       >
                         Desistir
@@ -775,7 +772,7 @@ export function QueueBoard({ token, user, board, onBoardUpdate }: QueueBoardProp
                           <button
                             type="button"
                             disabled={busyAction !== null}
-                            onClick={() => runAction('desistir', () => desistirQueue(token))}
+                            onClick={() => runAction('desistir', () => driverDesistirFirestore(myUnitId))}
                             className="min-h-[38px] px-3 py-1.5 text-xs font-semibold rounded-lg border border-red-300 bg-white text-red-700 hover:bg-red-50 whitespace-nowrap cursor-pointer"
                           >
                             Desistir
@@ -788,7 +785,7 @@ export function QueueBoard({ token, user, board, onBoardUpdate }: QueueBoardProp
                             disabled={busyAction !== null}
                             onClick={() =>
                               runAction(`manual-${item.unitId}`, () =>
-                                adminManualEncaixe(token, item.unitId)
+                                adminManualEncaixeFirestore(item.unitId)
                               )
                             }
                             className="inline-flex items-center gap-1 min-h-[38px] px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-600 text-white hover:bg-amber-700 whitespace-nowrap cursor-pointer"
@@ -1000,7 +997,7 @@ export function QueueBoard({ token, user, board, onBoardUpdate }: QueueBoardProp
                       <button
                         type="button"
                         disabled={busyAction !== null}
-                        onClick={() => runAction('join', () => joinQueue(token))}
+                        onClick={() => runAction('join', () => driverJoinQueueFirestore(myUnitId))}
                         className="min-h-[38px] px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-700 text-white hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         Disponível

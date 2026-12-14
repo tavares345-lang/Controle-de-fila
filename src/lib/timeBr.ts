@@ -40,22 +40,6 @@ const datePartsFormatter = new Intl.DateTimeFormat('en-US', {
   hour12: false,
 });
 
-const displayDateTimeFormatter = new Intl.DateTimeFormat('pt-BR', {
-  timeZone: 'America/Sao_Paulo',
-  day: '2-digit',
-  month: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false,
-});
-
-const displayTimeFormatter = new Intl.DateTimeFormat('pt-BR', {
-  timeZone: 'America/Sao_Paulo',
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false,
-});
-
 export function getBrasiliaNow(date: Date = new Date()): BrasiliaNow {
   const parts = datePartsFormatter.formatToParts(date);
   const lookup: Record<string, string> = {};
@@ -79,20 +63,6 @@ export function getBrasiliaNow(date: Date = new Date()): BrasiliaNow {
     minute,
     iso: date.toISOString(),
   };
-}
-
-export function formatBrasiliaDateTime(iso: string | null | undefined): string {
-  if (!iso) return 'Ainda não encaixou';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return 'Ainda não encaixou';
-  return displayDateTimeFormatter.format(d).replace(',', '');
-}
-
-export function formatBrasiliaTime(iso: string | null | undefined): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return displayTimeFormatter.format(d);
 }
 
 export function formatUnitCode(num: number): string {

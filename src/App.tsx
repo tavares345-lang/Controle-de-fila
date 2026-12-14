@@ -1,56 +1,65 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import { RefreshCw } from 'lucide-react';
 import { AdminPanel } from './components/AdminPanel.tsx';
 import { ChangePasswordScreen } from './components/ChangePasswordScreen.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { Header } from './components/Header.tsx';
 import { LoginScreen } from './components/LoginScreen.tsx';
 import { QueueBoard } from './components/QueueBoard.tsx';
-import { ApiError, fetchBoard, logout } from './lib/api.ts';
-import type { AuthUser, BoardState, LoginResponse } from './types.ts';
+import { auth } from './lib/firebase.ts';
+import { clearDriverSessionIfAny, subscribeBoardFirestore } from './lib/firestoreQueue.ts';
+import type { AuthUser, BoardState } from './types.ts';
 
-const POLL_INTERVAL_MS = 2500;
-
-export default function App() {
-  const [token, setToken] = useState<string | null>(null);
+function AppContent() {
+  const [authReady, setAuthReady] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [board, setBoard] = useState<BoardState | null>(null);
   const [loadingBoard, setLoadingBoard] = useState(false);
   const [boardError, setBoardError] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<'board' | 'admin'>('board');
+  const [subRetryKey, setSubRetryKey] = useState(0);
 
   const sessionGenRef = useRef(0);
-  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
+      setFirebaseUser(fbUser);
+      setAuthReady(true);
+      if (!fbUser) {
+        sessionGenRef.current += 1;
+        setUser(null);
+        setBoard(null);
+        setBoardError(null);
+        setLoadingBoard(false);
+        setActiveView('board');
+      }
+    });
+    return unsubscribe;
+  }, []);
 
   const handleLogout = useCallback(() => {
     sessionGenRef.current += 1;
-    abortRef.current?.abort();
-    abortRef.current = null;
+    const currentFbUser = firebaseUser;
 
-    const activeToken = token;
-    setToken(null);
     setUser(null);
     setBoard(null);
     setBoardError(null);
     setLoadingBoard(false);
     setActiveView('board');
 
-    if (activeToken) {
-      logout(activeToken).catch(() => {
-        // Ignore network errors during logout
-      });
-    }
-  }, [token]);
+    clearDriverSessionIfAny(currentFbUser).catch(() => {
+      // Ignore cleanup errors during logout
+    });
+  }, [firebaseUser]);
 
-  const handleLoginSuccess = useCallback((res: LoginResponse) => {
+  const handleLoginSuccess = useCallback((loggedUser: AuthUser) => {
     sessionGenRef.current += 1;
-    abortRef.current?.abort();
-    abortRef.current = null;
-
     setBoard(null);
     setBoardError(null);
     setActiveView('board');
-    setToken(res.token);
-    setUser(res.user);
+    setUser(loggedUser);
   }, []);
 
   const handlePasswordChanged = useCallback((updatedUser: AuthUser) => {
@@ -58,68 +67,47 @@ export default function App() {
     setUser(updatedUser);
   }, []);
 
-  const loadBoard = useCallback(
-    async (isInitial: boolean) => {
-      if (!token || !user || user.mustChangePassword) return;
-      const gen = sessionGenRef.current;
-
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
-
-      if (isInitial) {
-        setLoadingBoard(true);
-      }
-
-      try {
-        const nextBoard = await fetchBoard(token, controller.signal);
-        if (gen !== sessionGenRef.current || controller.signal.aborted) return;
-        setBoard(nextBoard);
-        setBoardError(null);
-      } catch (err) {
-        if (gen !== sessionGenRef.current || controller.signal.aborted) return;
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-
-        if (err instanceof ApiError && err.status === 401) {
-          handleLogout();
-          return;
-        }
-        setBoardError('O quadro não carregou. Verifique sua conexão com o servidor.');
-      } finally {
-        if (gen === sessionGenRef.current && !controller.signal.aborted && isInitial) {
-          setLoadingBoard(false);
-        }
-      }
-    },
-    [token, user, handleLogout]
-  );
-
   useEffect(() => {
-    if (!token || !user || user.mustChangePassword) {
+    if (!firebaseUser || !firebaseUser.emailVerified || !user || user.mustChangePassword) {
       return;
     }
 
-    loadBoard(true);
-    const timer = window.setInterval(() => {
-      loadBoard(false);
-    }, POLL_INTERVAL_MS);
+    const gen = sessionGenRef.current;
+    setLoadingBoard(true);
+    setBoardError(null);
+
+    const unsubscribe = subscribeBoardFirestore(
+      user,
+      (nextBoard) => {
+        if (gen !== sessionGenRef.current) return;
+        setBoard(nextBoard);
+        setBoardError(null);
+        setLoadingBoard(false);
+      },
+      () => {
+        if (gen !== sessionGenRef.current) return;
+        setBoardError('O quadro não carregou. Verifique sua conexão com o banco de dados.');
+        setLoadingBoard(false);
+      }
+    );
 
     return () => {
-      window.clearInterval(timer);
-      abortRef.current?.abort();
+      unsubscribe();
     };
-  }, [token, user, loadBoard]);
+  }, [firebaseUser, user, subRetryKey]);
 
-  const showLogin = !token || !user;
-  const showForcePasswordChange = Boolean(token && user?.role === 'admin' && user.mustChangePassword);
+  const showLogin = !firebaseUser || !firebaseUser.emailVerified || !user;
+  const showForcePasswordChange = Boolean(
+    !showLogin && user?.role === 'admin' && user.mustChangePassword
+  );
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       <Header
-        user={user}
+        user={showLogin ? null : user}
         activeView={activeView}
         onToggleAdminView={
-          user?.role === 'admin' && !user.mustChangePassword
+          !showLogin && user?.role === 'admin' && !user.mustChangePassword
             ? () => setActiveView((prev) => (prev === 'admin' ? 'board' : 'admin'))
             : undefined
         }
@@ -127,9 +115,16 @@ export default function App() {
       />
 
       {showLogin ? (
-        <LoginScreen onSuccess={handleLoginSuccess} />
-      ) : showForcePasswordChange && token ? (
-        <ChangePasswordScreen token={token} onPasswordChanged={handlePasswordChanged} />
+        <LoginScreen
+          authReady={authReady}
+          firebaseUser={firebaseUser}
+          onSuccess={handleLoginSuccess}
+        />
+      ) : showForcePasswordChange && firebaseUser ? (
+        <ChangePasswordScreen
+          firebaseUser={firebaseUser}
+          onPasswordChanged={handlePasswordChanged}
+        />
       ) : loadingBoard && !board ? (
         <main className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6">
           <div className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600">
@@ -142,7 +137,7 @@ export default function App() {
             <p className="text-sm font-semibold text-red-800">{boardError}</p>
             <button
               type="button"
-              onClick={() => loadBoard(true)}
+              onClick={() => setSubRetryKey((prev) => prev + 1)}
               className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 text-sm font-semibold rounded-xl bg-blue-700 text-white hover:bg-blue-800 cursor-pointer"
             >
               <RefreshCw className="w-4 h-4" aria-hidden="true" />
@@ -150,7 +145,7 @@ export default function App() {
             </button>
           </div>
         </main>
-      ) : board && token && user ? (
+      ) : board && firebaseUser && user ? (
         <>
           {boardError && (
             <div className="mx-auto mt-3 w-full max-w-7xl px-3 sm:px-6">
@@ -158,7 +153,7 @@ export default function App() {
                 <span>{boardError}</span>
                 <button
                   type="button"
-                  onClick={() => loadBoard(false)}
+                  onClick={() => setSubRetryKey((prev) => prev + 1)}
                   className="font-semibold underline hover:no-underline whitespace-nowrap cursor-pointer"
                 >
                   Tentar novamente
@@ -168,21 +163,20 @@ export default function App() {
           )}
 
           {activeView === 'admin' && user.role === 'admin' ? (
-            <AdminPanel
-              token={token}
-              board={board}
-              onBoardUpdate={(next) => setBoard(next)}
-            />
+            <AdminPanel firebaseUser={firebaseUser} board={board} />
           ) : (
-            <QueueBoard
-              token={token}
-              user={user}
-              board={board}
-              onBoardUpdate={(next) => setBoard(next)}
-            />
+            <QueueBoard firebaseUser={firebaseUser} user={user} board={board} />
           )}
         </>
       ) : null}
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AppContent />
+    </ErrorBoundary>
   );
 }

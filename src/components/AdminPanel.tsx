@@ -1,30 +1,35 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Edit2, History, KeyRound, Plus, Trash2, Users } from 'lucide-react';
+import type { User as FirebaseUser } from 'firebase/auth';
+import { BarChart3, Edit2, History, KeyRound, Plus, Trash2, Users } from 'lucide-react';
 import {
-  adminClearBoard,
-  adminCreateUnit,
-  adminDeleteUnit,
-  adminFetchHistory,
-  adminFetchUnits,
-  adminSetMode,
-  adminUpdateUnit,
-  adminUpdateUnitPin,
-  ApiError,
-  changeAdminPassword,
-} from '../lib/api.ts';
+  adminClearBoardFirestore,
+  adminCreateUnitFirestore,
+  adminDeleteUnitFirestore,
+  adminGetStatsFirestore,
+  adminListHistoryFirestore,
+  adminListUnitsFirestore,
+  adminSetModeFirestore,
+  adminUpdateUnitFirestore,
+  adminUpdateUnitPinFirestore,
+  changeAdminPasswordWithFirestore,
+  QueueRuleError,
+} from '../lib/firestoreQueue.ts';
 import { formatDateTimeBr } from '../lib/format.ts';
-import type { AdminUnitItem, BoardState, HistoryLogItem } from '../types.ts';
+import type { AdminStatsSummary, AdminUnitItem, BoardState, HistoryLogItem } from '../types.ts';
+import { AdminStatsPanel } from './AdminStatsPanel.tsx';
 
 interface AdminPanelProps {
-  token: string;
+  firebaseUser: FirebaseUser;
   board: BoardState;
-  onBoardUpdate: (next: BoardState) => void;
 }
 
-export function AdminPanel({ token, board, onBoardUpdate }: AdminPanelProps) {
-  const [subTab, setSubTab] = useState<'units' | 'controls' | 'history'>('units');
+export function AdminPanel({ firebaseUser, board }: AdminPanelProps) {
+  const [subTab, setSubTab] = useState<'units' | 'stats' | 'controls' | 'history'>('units');
   const [units, setUnits] = useState<AdminUnitItem[]>([]);
   const [history, setHistory] = useState<HistoryLogItem[]>([]);
+  const [stats, setStats] = useState<AdminStatsSummary | null>(null);
+  const [statsLoading, setStatsLoading] = useState(false);
+  const [statsError, setStatsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -34,16 +39,16 @@ export function AdminPanel({ token, board, onBoardUpdate }: AdminPanelProps) {
   const [newPin, setNewPin] = useState('');
 
   // Inline edit unit
-  const [editingUnitId, setEditingUnitId] = useState<number | null>(null);
+  const [editingUnitId, setEditingUnitId] = useState<string | null>(null);
   const [editNumber, setEditNumber] = useState('');
   const [editName, setEditName] = useState('');
 
   // Inline edit PIN
-  const [editingPinId, setEditingPinId] = useState<number | null>(null);
+  const [editingPinId, setEditingPinId] = useState<string | null>(null);
   const [editPinValue, setEditPinValue] = useState('');
 
   // Confirm delete / clear board (inline, never window.confirm)
-  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmClearBoard, setConfirmClearBoard] = useState(false);
 
   // Change admin password
@@ -52,37 +57,54 @@ export function AdminPanel({ token, board, onBoardUpdate }: AdminPanelProps) {
 
   const loadUnits = useCallback(async () => {
     try {
-      const res = await adminFetchUnits(token);
-      setUnits(res.units);
+      const list = await adminListUnitsFirestore();
+      setUnits(list);
     } catch (err) {
-      if (err instanceof ApiError) {
+      if (err instanceof QueueRuleError) {
         setFeedback({ type: 'err', text: err.message });
       }
     }
-  }, [token]);
+  }, []);
 
   const loadHistory = useCallback(async () => {
     try {
-      const res = await adminFetchHistory(token);
-      setHistory(res.history);
+      const items = await adminListHistoryFirestore();
+      setHistory(items);
     } catch (err) {
-      if (err instanceof ApiError) {
+      if (err instanceof QueueRuleError) {
         setFeedback({ type: 'err', text: err.message });
       }
     }
-  }, [token]);
+  }, []);
+
+  const loadStats = useCallback(async () => {
+    setStatsLoading(true);
+    setStatsError(null);
+    try {
+      const summary = await adminGetStatsFirestore();
+      setStats(summary);
+    } catch (err) {
+      setStatsError(
+        err instanceof QueueRuleError
+          ? err.message
+          : 'Não foi possível carregar as estatísticas no momento.'
+      );
+    } finally {
+      setStatsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
     (async () => {
       setLoading(true);
-      await Promise.all([loadUnits(), loadHistory()]);
+      await Promise.all([loadUnits(), loadHistory(), loadStats()]);
       if (active) setLoading(false);
     })();
     return () => {
       active = false;
     };
-  }, [loadUnits, loadHistory]);
+  }, [loadUnits, loadHistory, loadStats]);
 
   const handleCreateUnit = async (e: FormEvent) => {
     e.preventDefault();
@@ -102,7 +124,7 @@ export function AdminPanel({ token, board, onBoardUpdate }: AdminPanelProps) {
     }
 
     try {
-      await adminCreateUnit(token, num, newName.trim(), newPin.trim());
+      await adminCreateUnitFirestore(firebaseUser, num, newName.trim(), newPin.trim());
       setNewNumber('');
       setNewName('');
       setNewPin('');
@@ -111,12 +133,12 @@ export function AdminPanel({ token, board, onBoardUpdate }: AdminPanelProps) {
     } catch (err) {
       setFeedback({
         type: 'err',
-        text: err instanceof ApiError ? err.message : 'Erro ao cadastrar unidade.',
+        text: err instanceof QueueRuleError ? err.message : 'Erro ao cadastrar unidade.',
       });
     }
   };
 
-  const handleSaveEdit = async (id: number) => {
+  const handleSaveEdit = async (id: string) => {
     setFeedback(null);
     const num = Number.parseInt(editNumber.trim(), 10);
     if (!Number.isInteger(num) || num <= 0 || !editName.trim()) {
@@ -124,26 +146,26 @@ export function AdminPanel({ token, board, onBoardUpdate }: AdminPanelProps) {
       return;
     }
     try {
-      await adminUpdateUnit(token, id, num, editName.trim());
+      await adminUpdateUnitFirestore(firebaseUser, id, num, editName.trim());
       setEditingUnitId(null);
       setFeedback({ type: 'ok', text: 'Unidade atualizada.' });
       await Promise.all([loadUnits(), loadHistory()]);
     } catch (err) {
       setFeedback({
         type: 'err',
-        text: err instanceof ApiError ? err.message : 'Erro ao editar unidade.',
+        text: err instanceof QueueRuleError ? err.message : 'Erro ao editar unidade.',
       });
     }
   };
 
-  const handleSavePin = async (id: number) => {
+  const handleSavePin = async (id: string) => {
     setFeedback(null);
     if (!/^\d{4}$/.test(editPinValue.trim())) {
       setFeedback({ type: 'err', text: 'O PIN deve ter exatamente 4 dígitos numéricos.' });
       return;
     }
     try {
-      await adminUpdateUnitPin(token, id, editPinValue.trim());
+      await adminUpdateUnitPinFirestore(firebaseUser, id, editPinValue.trim());
       setEditingPinId(null);
       setEditPinValue('');
       setFeedback({ type: 'ok', text: 'PIN atualizado.' });
@@ -151,22 +173,22 @@ export function AdminPanel({ token, board, onBoardUpdate }: AdminPanelProps) {
     } catch (err) {
       setFeedback({
         type: 'err',
-        text: err instanceof ApiError ? err.message : 'Erro ao alterar PIN.',
+        text: err instanceof QueueRuleError ? err.message : 'Erro ao alterar PIN.',
       });
     }
   };
 
-  const handleDeleteUnit = async (id: number) => {
+  const handleDeleteUnit = async (id: string) => {
     setFeedback(null);
     try {
-      await adminDeleteUnit(token, id);
+      await adminDeleteUnitFirestore(id);
       setConfirmDeleteId(null);
       setFeedback({ type: 'ok', text: 'Unidade removida.' });
       await Promise.all([loadUnits(), loadHistory()]);
     } catch (err) {
       setFeedback({
         type: 'err',
-        text: err instanceof ApiError ? err.message : 'Erro ao remover unidade.',
+        text: err instanceof QueueRuleError ? err.message : 'Erro ao remover unidade.',
       });
     }
   };
@@ -174,14 +196,13 @@ export function AdminPanel({ token, board, onBoardUpdate }: AdminPanelProps) {
   const handleModeChange = async (mode: 'dia_util' | 'indiana' | 'auto') => {
     setFeedback(null);
     try {
-      const updated = await adminSetMode(token, mode);
-      onBoardUpdate(updated);
+      await adminSetModeFirestore(mode);
       setFeedback({ type: 'ok', text: 'Modo da fila atualizado.' });
       await loadHistory();
     } catch (err) {
       setFeedback({
         type: 'err',
-        text: err instanceof ApiError ? err.message : 'Erro ao alterar modo.',
+        text: err instanceof QueueRuleError ? err.message : 'Erro ao alterar modo.',
       });
     }
   };
@@ -189,15 +210,14 @@ export function AdminPanel({ token, board, onBoardUpdate }: AdminPanelProps) {
   const handleClearBoard = async () => {
     setFeedback(null);
     try {
-      const updated = await adminClearBoard(token);
-      onBoardUpdate(updated);
+      await adminClearBoardFirestore();
       setConfirmClearBoard(false);
       setFeedback({ type: 'ok', text: 'Quadro limpo com sucesso.' });
       await Promise.all([loadUnits(), loadHistory()]);
     } catch (err) {
       setFeedback({
         type: 'err',
-        text: err instanceof ApiError ? err.message : 'Erro ao limpar quadro.',
+        text: err instanceof QueueRuleError ? err.message : 'Erro ao limpar quadro.',
       });
     }
   };
@@ -210,7 +230,7 @@ export function AdminPanel({ token, board, onBoardUpdate }: AdminPanelProps) {
       return;
     }
     try {
-      await changeAdminPassword(token, newAdminPass, currentAdminPass);
+      await changeAdminPasswordWithFirestore(firebaseUser, newAdminPass, currentAdminPass);
       setCurrentAdminPass('');
       setNewAdminPass('');
       setFeedback({ type: 'ok', text: 'Senha do administrador alterada.' });
@@ -218,7 +238,7 @@ export function AdminPanel({ token, board, onBoardUpdate }: AdminPanelProps) {
     } catch (err) {
       setFeedback({
         type: 'err',
-        text: err instanceof ApiError ? err.message : 'Erro ao alterar senha.',
+        text: err instanceof QueueRuleError ? err.message : 'Erro ao alterar senha.',
       });
     }
   };
@@ -245,6 +265,21 @@ export function AdminPanel({ token, board, onBoardUpdate }: AdminPanelProps) {
           >
             <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>Unidades e PINs ({units.length})</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'stats'}
+            onClick={() => {
+              setSubTab('stats');
+              loadStats();
+            }}
+            className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+              subTab === 'stats' ? 'bg-white text-blue-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <BarChart3 className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Estatísticas</span>
           </button>
           <button
             type="button"
@@ -287,6 +322,15 @@ export function AdminPanel({ token, board, onBoardUpdate }: AdminPanelProps) {
         >
           {feedback.text}
         </div>
+      )}
+
+      {subTab === 'stats' && (
+        <AdminStatsPanel
+          stats={stats}
+          loading={statsLoading}
+          error={statsError}
+          onRefresh={loadStats}
+        />
       )}
 
       {subTab === 'units' && (

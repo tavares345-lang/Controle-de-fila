@@ -4,21 +4,16 @@ export type UserRole = 'driver' | 'admin';
 
 export interface AuthUser {
   role: UserRole;
-  unitId?: number;
+  unitId?: string;
   unitNumber?: number;
   unitCode?: string;
   unitName?: string;
   mustChangePassword?: boolean;
 }
 
-export interface LoginResponse {
-  token: string;
-  user: AuthUser;
-}
-
 export interface EncaixadoItem {
-  entryId: number;
-  unitId: number;
+  entryId: string;
+  unitId: string;
   unitNumber: number;
   unitCode: string;
   unitName: string;
@@ -30,8 +25,8 @@ export interface EncaixadoItem {
 }
 
 export interface EsperaItem {
-  entryId: number;
-  unitId: number;
+  entryId: string;
+  unitId: string;
   unitNumber: number;
   unitCode: string;
   unitName: string;
@@ -41,8 +36,8 @@ export interface EsperaItem {
 }
 
 export interface PlataformaItem {
-  entryId: number;
-  unitId: number;
+  entryId: string;
+  unitId: string;
   unitNumber: number;
   unitCode: string;
   unitName: string;
@@ -54,7 +49,7 @@ export interface PlataformaItem {
 }
 
 export interface CadastroUnitItem {
-  id: number;
+  id: string;
   number: number;
   code: string;
   name: string;
@@ -63,7 +58,7 @@ export interface CadastroUnitItem {
 }
 
 export interface AdminUnitItem {
-  id: number;
+  id: string;
   number: number;
   code: string;
   name: string;
@@ -73,7 +68,7 @@ export interface AdminUnitItem {
 }
 
 export interface HistoryLogItem {
-  id: number;
+  id: string;
   action: string;
   details: string;
   actor: string;
@@ -93,7 +88,7 @@ export interface BoardState {
   plataforma: PlataformaItem[];
   cadastro: CadastroUnitItem[];
   myUnitStatus: {
-    unitId: number;
+    unitId: string;
     unitNumber: number;
     unitCode: string;
     unitName: string;
@@ -108,4 +103,38 @@ export interface BoardState {
   } | null;
   canAdminManualEncaixe: boolean;
   serverNow: string;
+}
+
+export interface TripLogRecord {
+  id: string;
+  unitId: string;
+  unitNumber: number;
+  unitCode: string;
+  unitName: string;
+  dateStr: string;
+  requestedAt: string;
+  encaixadoAt: string | null;
+  platformAt: string;
+  platformReason: 'normal' | 'adiantou' | 'abertura_4h';
+  waitToEncaixeMinutes: number;
+  waitTotalMinutes: number;
+}
+
+export interface DailyTripStat {
+  dateStr: string;
+  weekdayLabel: string;
+  totalTrips: number;
+  normalTrips: number;
+  adiantouTrips: number;
+  abertura4hTrips: number;
+  avgWaitToEncaixeMinutes: number;
+  avgWaitTotalMinutes: number;
+  maxWaitTotalMinutes: number;
+}
+
+export interface AdminStatsSummary {
+  trips: TripLogRecord[];
+  activeWaitingCount: number;
+  activeWaitingAvgMinutes: number;
+  todayDateStr: string;
 }

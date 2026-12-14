@@ -30,6 +30,32 @@ export function formatTimeBr(iso: string | null | undefined): string {
   return timeFormatter.format(date);
 }
 
+export function formatDurationMinutes(minutes: number): string {
+  if (!Number.isFinite(minutes) || minutes <= 0) return '0 min';
+  const total = Math.round(minutes);
+  if (total < 60) return `${total} min`;
+  const hours = Math.floor(total / 60);
+  const rem = total % 60;
+  return rem === 0 ? `${hours}h` : `${hours}h ${String(rem).padStart(2, '0')}min`;
+}
+
+export function formatDateBr(dateStr: string): string {
+  const [year, month, day] = dateStr.split('-');
+  if (!year || !month || !day) return dateStr;
+  return `${day}/${month}/${year}`;
+}
+
+const weekdayShortFormatter = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo',
+  weekday: 'short',
+});
+
+export function formatWeekdayShortBr(dateStr: string): string {
+  const parsed = new Date(`${dateStr}T12:00:00-03:00`);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return weekdayShortFormatter.format(parsed).replace('.', '');
+}
+
 export function buildWhatsAppText(board: BoardState): string {
   const modeLabel = board.mode === 'dia_util' ? 'Dia útil (8 vagas)' : 'Fila Indiana';
   const sourceLabel = board.isManualMode ? 'Manual' : 'Automático';
